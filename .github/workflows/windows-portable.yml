@@ -67,6 +67,14 @@ jobs:
           RUSTFLAGS: "-C target-feature=+crt-static -C link-arg=/STACK:8000000"
         run: cargo build --locked --release --no-default-features --features remote-content,gpu-renderer --bin flectar-mail
 
+      # The app built again as a library, which it loads when Settings chose
+      # the Windows-style look. Same flags, so the dependencies are shared.
+      - name: Build the Windows-style look
+        shell: bash
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static -C link-arg=/STACK:8000000"
+        run: cargo rustc --locked --release --lib --crate-type cdylib --no-default-features --features remote-content,gpu-renderer,look-windows
+
       - name: Package portable zip
         shell: pwsh
         run: |
@@ -76,7 +84,10 @@ jobs:
           New-Item -ItemType Directory -Force "$out/LICENSES/Noto Emoji" | Out-Null
           python scripts/stage-pdfium.py win-x64 $out
           if ($LASTEXITCODE -ne 0) { throw "PDFium staging failed" }
+          python scripts/stage-dxc.py x64 $out
+          if ($LASTEXITCODE -ne 0) { throw "DirectX Shader Compiler staging failed" }
           Copy-Item target/release/flectar-mail.exe $out/
+          Copy-Item target/release/flectar_mail.dll $out/flectar-mail-look.dll
           Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md $out/
           Copy-Item LICENSES/* $out/LICENSES/ -Recurse -Force
           Copy-Item resources/fonts/google-sans-flex/OFL.txt, resources/fonts/google-sans-flex/README.md "$out/LICENSES/Google Sans Flex/"
@@ -90,6 +101,10 @@ jobs:
         run: |
           python scripts/test-clean-exit.py target/package/windows/flectar-mail.exe
           if ($LASTEXITCODE -ne 0) { throw "The packaged app did not exit cleanly" }
+          python scripts/test-clean-exit.py target/package/windows/flectar-mail.exe --gpu
+          if ($LASTEXITCODE -ne 0) { throw "The packaged app did not exit cleanly in GPU mode" }
+          python scripts/test-clean-exit.py target/package/windows/flectar-mail.exe --look
+          if ($LASTEXITCODE -ne 0) { throw "The packaged app did not exit cleanly in the Windows-style look" }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -111,10 +126,10 @@ jobs:
           tag="build-${DATE}-${SHORT}"
           zip="target/flectar-mail-windows-${VERSION}-${SHORT}-x64.zip"
           mv target/flectar-mail-windows-x64.zip "$zip"
-          notes="Portable Windows x64 build of ${SOURCE_REPO} at https://github.com/${SOURCE_REPO}/commit/${SHA} (${DATE}): ${SUBJECT}"
+          notes="Unofficial build, not produced or supported by Flectar. Portable Windows x64 build of ${SOURCE_REPO} at https://github.com/${SOURCE_REPO}/commit/${SHA} (${DATE}): ${SUBJECT}"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$tag" "$zip" --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$tag" "$zip" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "${VERSION} (${SHORT}, ${DATE})" --notes "$notes" --prerelease
+              --title "Unofficial ${VERSION} (${SHORT}, ${DATE})" --notes "$notes" --prerelease
           fi
